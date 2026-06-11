@@ -103,7 +103,7 @@ export function adaptGraphData(data, settings = DEFAULT_SETTINGS, opts = {}) {
         font: { size: 14, color: '#ffffff', face: 'Inter, sans-serif', weight: 700 },
         title: (n.label || n.id) + ' (god node)',
         community: cid,
-        communityName: `Community ${cid}`,
+        communityName: n.communityName ?? `Community ${cid}`,
         sourceFile: n.source_file || '',
         fileType: n.file_type || '',
         degree,
@@ -114,8 +114,9 @@ export function adaptGraphData(data, settings = DEFAULT_SETTINGS, opts = {}) {
         shape: 'star',
       };
     } else {
-      const size = 10 + 30 * (degree / maxDeg);
-      const fontSize = degree >= fontThreshold ? fontBase : 0;
+      const sizeMetric = n.memberCount ?? degree;
+      const size = 10 + 30 * (sizeMetric / maxDeg);
+      const fontSize = sizeMetric >= fontThreshold ? fontBase : 0;
       nodes[i] = {
         id: n.id,
         label: n.label || n.id,
@@ -129,7 +130,7 @@ export function adaptGraphData(data, settings = DEFAULT_SETTINGS, opts = {}) {
         font: { size: fontSize, color: '#f0f2f5', face: 'Inter, sans-serif' },
         title: n.label || n.id,
         community: cid,
-        communityName: `Community ${cid}`,
+        communityName: n.communityName ?? `Community ${cid}`,
         sourceFile: n.source_file || '',
         fileType: n.file_type || '',
         degree,
@@ -250,7 +251,7 @@ export function adaptGraphData(data, settings = DEFAULT_SETTINGS, opts = {}) {
       })();
       const hubNode = {
         id: hub.id,
-        label: `Community ${cid} (${hub.memberCount})`,
+        label: `${(hub && hub.communityName) ?? `Community ${cid}`} (${hub.memberCount})`,
         color: {
           background: color,
           border: '#ffffff',
