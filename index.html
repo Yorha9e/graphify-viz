@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Graphify Viz</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <!-- Async font loading: doesn't block JS bundle -->
+  <link rel="preload" as="style" href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" onload="this.onload=null;this.rel='stylesheet'">
+  <noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap"></noscript>
+
+  <!-- External libraries loaded as UMD globals so the static template is portable
+       (no bundler / no node_modules needed when embedded in the Python package).
+       Three r128 still ships OrbitControls as a UMD bundle. -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/gsap.min.js"></script>
+  <script src="https://unpkg.com/three@0.128.0/build/three.min.js"></script>
+  <script src="https://unpkg.com/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+</head>
+<body>
+  <div id="app">
+    <div id="loading-screen">
+      <div class="loader">
+        <div class="loader-ring"></div>
+        <div class="loader-text">Loading Graph</div>
+      </div>
+    </div>
+    <div id="graph-container"></div>
+    <div id="graph-container-3d" hidden></div>
+    <!-- Floating "exit selection" button — only visible in 3D when a node is selected -->
+    <button type="button" id="btn-exit-3d-selection" class="floating-exit-btn" hidden>
+      <span class="exit-icon">✕</span><span class="exit-label">退出选中</span>
+    </button>
+    <aside id="sidebar">
+      <div class="sidebar-header">
+        <h1>graphify</h1>
+        <span class="badge">viz</span>
+      </div>
+      <div class="settings-bar" id="settings-bar"></div>
+      <div class="sidebar-content">
+        <section id="search-section"></section>
+        <section id="info-section"></section>
+        <section id="legend-section"></section>
+      </div>
+      <div class="sidebar-footer">
+        <div id="stats"></div>
+      </div>
+    </aside>
+  </div>
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>
