@@ -150,11 +150,11 @@ export class App {
     this._applyUserOverrides();
     this._rebuild();
 
-    // Wipe and replace datasets
-    this.vis.nodesDS.clear();
-    this.vis.edgesDS.clear();
-    this.vis.nodesDS.add(this.data.nodes);
-    this.vis.edgesDS.add(this.data.edges);
+    // Wipe and replace datasets. We must atomically replace the Network's
+    // data, otherwise stale hub nodes from the previous mode can persist
+    // (clear() + add() leaves DataSet in an inconsistent transient state).
+    // Use the Network-level setData() API which handles replacement cleanly.
+    this.vis.setData(this.data.nodes, this.data.edges);
 
     // Re-apply physics settings (may have changed with tier or layout) and stabilize
     this.vis.applyPhysicsSettings(this.settings);
@@ -559,7 +559,10 @@ export class App {
   updateStats() {
     const el = document.getElementById('stats');
     const tierLabel = this.tier === 'high' ? '🚀 High' : this.tier === 'medium' ? '⚡ Medium' : '🐢 Low';
-    const modeLabel = this.settings.hierarchyMode === 'progressive' ? '↻ progressive' : '◐ hub-only';
+    const modeLabel =
+      this.settings.hierarchyMode === 'progressive' ? '↻ progressive' :
+      this.settings.hierarchyMode === 'flat' ? '◆ flat' :
+      '◐ hub-only';
     const layoutLabel = this.layout === 'radial' ? '◎ radial' : '⌬ force';
     el.innerHTML = `
       ${this.data.nodes.length.toLocaleString()} nodes ·

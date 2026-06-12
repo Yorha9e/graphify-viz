@@ -55,6 +55,13 @@ export function adaptGraphData(data, settings = DEFAULT_SETTINGS, opts = {}) {
     communityMap.get(cid).push(n.id);
   }
 
+  // In flat mode, no hub concept at all — every node is a peer member
+  // and no node is "special" (god). Hierarchy is computed but ignored
+  // for both display and edge routing. Declared at function scope (not
+  // inside the per-node loop) so the edges and hub-creation blocks
+  // below can read it.
+  const isFlat = (mode === 'flat');
+
   // ---- Pre-compute level/member lookups if hierarchy provided ----
   const godIdSet = new Set(hierarchy?.godIds || []);
   const memberLevels = hierarchy?.memberLevels || new Map();
@@ -84,9 +91,15 @@ export function adaptGraphData(data, settings = DEFAULT_SETTINGS, opts = {}) {
     const color = COMMUNITY_COLORS[cid % COMMUNITY_COLORS.length];
     const degree = degreeMap.get(n.id) || 0;
     const ring = memberLevels.get(n.id) ?? 0;
-    const isGod = godIdSet.has(n.id);
+    // isFlat is declared at function scope (above the loop) so the
+    // edges and hub blocks below can also read it.
+    const isGod = !isFlat && godIdSet.has(n.id);
     const isMemberHidden = (hierarchy && mode === 'hub-only' && !isGod);
-    const polar = polarPositions?.get(n.id);
+    // In flat mode, members remain visible. Hub nodes (if any) are
+    // rendered later (see community_hub block) and we hide them
+    // here only as a defense in depth — the hub block sets hidden
+    // based on mode too. The polar layout also short-circuits.
+    const polar = isFlat ? null : polarPositions?.get(n.id);
 
     if (isGod) {
       // God node: large white halo, special shape
@@ -163,7 +176,10 @@ export function adaptGraphData(data, settings = DEFAULT_SETTINGS, opts = {}) {
   const extractedWidth = settings.edgeWidth.extracted;
   const inferredWidth = settings.edgeWidth.inferred;
   const edges = [];
-  if (hierarchy) {
+  // In flat mode, bypass the hierarchy: render all original edges as
+  // member-to-member. This makes cross-community connections visible
+  // directly (instead of being routed through hub nodes).
+  if (hierarchy && !isFlat) {
     // In hierarchy mode, only emit intra-community edges; they are kept on the member view
     for (const hub of hierarchy.hubs) {
       for (const e of hub.internalEdges) {
@@ -233,7 +249,15 @@ export function adaptGraphData(data, settings = DEFAULT_SETTINGS, opts = {}) {
   }
 
   // ---- Build community_hub vis-nodes ----
-  if (hierarchy) {
+  // We always create hub nodes when a hierarchy is available — even
+  // in flat mode — so vis-network's internal Node cache has stable
+  // ids across mode changes. In flat mode we mark them hidden and
+  // recolor their edges to background so the user sees only member
+  // nodes (no "ghost" hubs, no fixed-position unresponsive dots).
+  // Skipped only in hub-only mode's inverse case where the user has
+  // explicitly opted in to the progressive layout (this branch is
+  // taken for both progressive and flat).
+  if (hierarchy && mode !== 'hub-only') {
     let maxHubSize = 0;
     for (const hub of hierarchy.hubs) {
       const hubSize = 18 + 4 * Math.log2(hub.memberCount + 1);
@@ -252,6 +276,13 @@ export function adaptGraphData(data, settings = DEFAULT_SETTINGS, opts = {}) {
       const hubNode = {
         id: hub.id,
         label: `${(hub && hub.communityName) ?? `Community ${cid}`} (${hub.memberCount})`,
+        // In flat mode we want members to occupy the layout but hubs
+        // to be invisible (they exist as Node ids for the legend/
+        // info panel data, but contribute nothing visually). We hide
+        // them outright. Vis-network will not show, click, or fix
+        // a hidden node, so we never see "fixed-position unresponsive"
+        // ghosts.
+        hidden: isFlat,
         color: {
           background: color,
           border: '#ffffff',

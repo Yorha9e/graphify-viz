@@ -167,6 +167,27 @@ export class VisRenderer {
     this.nodesDS.update(updates);
   }
 
+  /**
+   * Atomically replace the network's data. Use this on mode changes,
+   * not clear()+add() — vis-data's two-step replacement can leave
+   * stale items in the DataSet's internal index, which then surface
+   * as orphan nodes that have no incoming edges and look like
+   * "ghost" hubs.
+   */
+  setData(nodes, edges) {
+    // Recreate both DataSets from scratch. This is the only way to
+    // guarantee no stale items remain in vis-data's internal index —
+    // remove()+update() has subtle interactions with vis-network's
+    // ghost-node creation that can leave "fixed-position unresponsive"
+    // hub nodes behind in the rendered Network even after the DataSet
+    // is logically clean. Fresh DataSet = guaranteed clean state.
+    this.nodesDS = new DataSet(nodes || []);
+    this.edgesDS = new DataSet(edges || []);
+    // Hand the new DataSets to the Network. This also drops any
+    // ghost nodes vis-network had auto-created from prior edge refs.
+    this.network.setData({ nodes: this.nodesDS, edges: this.edgesDS });
+  }
+
   updateEdges(updates) {
     if (!updates || !updates.length) return;
     this.edgesDS.update(updates);

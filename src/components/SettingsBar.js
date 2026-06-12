@@ -24,7 +24,7 @@ const DEFAULTS = {
 
 const OPTIONS = {
   tier: ['auto', 'high', 'medium', 'low'],
-  mode: ['auto', 'progressive', 'hub-only'],
+  mode: ['auto', 'progressive', 'hub-only', 'flat'],
   layout: ['auto', 'force', 'radial', 'sphere3d'],
   hulls: ['on', 'off'],
   glass: ['on', 'off'],
@@ -40,7 +40,7 @@ const ICONS = {
 
 const DISPLAY = {
   tier: { auto: 'auto', high: 'high', medium: 'mid', low: 'low' },
-  mode: { auto: 'auto', progressive: 'full', 'hub-only': 'hub' },
+  mode: { auto: 'auto', progressive: 'full', 'hub-only': 'hub', flat: 'flat' },
   layout: { auto: 'auto', force: 'force', radial: 'radial', sphere3d: '3D' },
   hulls: { on: 'on', off: 'off' },
   glass: { on: 'on', off: 'off' },
