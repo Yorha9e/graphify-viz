@@ -8,11 +8,13 @@
 
 Replace the hand-rolled vis-network HTML embedded in
 `graphify/export.py::to_html` (1328 lines of inline HTML/JS/CSS) with the
-existing `graphify-viz` Vite project as a git submodule. Python keeps
-responsibility for everything before serialization (community detection
-limits, aggregated community view, sanitization, `to_json`); the viz
-project is responsible for rendering. The viz project gets three small
-changes to expose community names.
+existing `graphify-viz` Vite project, vendored as a plain directory
+(not a git submodule) inside the parent repo at
+`graphify/_viz/`. Python keeps responsibility for everything before
+serialization (community detection limits, aggregated community view,
+sanitization, `to_json`); the viz project is responsible for
+rendering. The viz project gets three small changes to expose
+community names.
 
 ## Goals
 
@@ -25,7 +27,10 @@ changes to expose community names.
    `community_labels`, `member_counts`, `output_path`).
 4. **Keep the Python package free of prebuilt static assets.** Build on
    demand; `pip install graphifyy` does not balloon.
-5. **Viz project remains independently versioned** via git submodule.
+5. **Viz project remains independently versioned** — developed in
+   its own git repo (`D:\vscode\graphify-viz`), synced into the parent
+   repo as a plain directory via `tools/sync_viz.ps1`. Not a git
+   submodule (no `.gitmodules`, no submodule pointer).
 
 ## Non-Goals
 
@@ -53,14 +58,15 @@ changes to expose community names.
 │             └─ copy dist/* into out_dir/ (flattened)         │
 │                                                              │
 │  graphify/viz.py                       (NEW)                 │
-│    ├─ _VIZ_REPO = <package>/_viz       (git submodule)       │
+│    ├─ _VIZ_REPO = <package>/_viz       (vendored dir)        │
 │    ├─ _DIST, _BUILT_STAMP paths                             │
 │    ├─ _is_built_fresh()                                      │
 │    ├─ _build()           (subprocess npm)                    │
 │    └─ ensure_viz_built(out_dir)                              │
 │                                                              │
-│  graphify/_viz/                       (NEW submodule)        │
-│    └─ entire graphify-viz repo (commit-pinned)               │
+│  graphify/_viz/                       (NEW vendored dir)     │
+│    └─ plain copy of D:\vscode\graphify-viz (synced via      │
+│       tools/sync_viz.ps1; not a git submodule)              │
 └──────────────────────────────────────────────────────────────┘
 
         npm run build produces
@@ -127,7 +133,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
-_VIZ_REPO = Path(__file__).parent / "_viz"           # git submodule
+_VIZ_REPO = Path(__file__).parent / "_viz"           # vendored dir
 _DIST = _VIZ_REPO / "dist"
 _BUILT_STAMP = _DIST / ".built-stamp"
 _NODE_MODULES_READY = _VIZ_REPO / "node_modules" / ".package-lock.json"
@@ -159,8 +165,8 @@ def ensure_viz_built(out_dir: Path) -> None:
     """Make sure the viz dist/ is fresh, then flatten it into out_dir."""
     if not _VIZ_REPO.exists():
         raise RuntimeError(
-            "graphify-viz submodule is missing. "
-            "Run: git submodule update --init --recursive"
+            "graphify-viz vendored frontend is missing at "
+            f"{_VIZ_REPO}. Run tools/sync_viz.ps1 to populate it."
         )
     if not _is_built_fresh():
         if shutil.which("npm") is None:
@@ -268,7 +274,7 @@ duplication. Same logic, same output.
 - `test_is_built_fresh_returns_false_when_no_dist(fake_viz_repo)`
 - `test_is_built_fresh_returns_true_when_stamp_newer_than_src`
 - `test_ensure_viz_built_copies_dist_to_out_dir`
-- `test_ensure_viz_built_raises_helpful_error_when_submodule_missing`
+- `test_ensure_viz_built_raises_helpful_error_when_vendored_dir_missing`
 - `test_ensure_viz_built_raises_helpful_error_when_npm_missing`
   (monkeypatch `shutil.which` to return `None`, monkeypatch
   `_is_built_fresh` to return `False`).
@@ -297,10 +303,37 @@ All other viz internals stay as-is. The 3D mode, GSAP animations,
 hyperedge rendering, and the 2D/3D parity work from the recent
 refactor all continue to work.
 
+## Display Modes (flat / progressive / hub-only)
+
+The SettingsBar's mode dropdown offers three rendering strategies:
+
+| Mode | What the user sees | Cross-community edges |
+|---|---|---|
+| **progressive** (default for tier=high/medium) | All member nodes + 266 community-hub nodes + 1 god node. Edges route: member-to-member within a community, hub-to-hub across communities. | Routed through hubs |
+| **hub-only** (tier=low) | Only the 266 community-hub nodes. Member nodes hidden. | Hub-to-hub only |
+| **flat** | All member nodes. Hubs are still created in the DataSet (stable ids) but marked `hidden: true` so they don't render, fix position, or accept clicks. Edges are drawn member-to-member directly. | Member-to-member, direct |
+
+Why hubs are still created in flat mode (rather than deleted):
+- Gives vis-network stable Node ids across mode changes — toggling
+  flat → progressive re-uses the same ids instead of recreating.
+- Avoids the "ghost node" behavior vis-network exhibits when an
+  Edge references a Node id that is not in the current DataSet:
+  vis-network auto-creates a ghost Node to satisfy the endpoint
+  and locks it at a fixed position. We saw this in early Puppeteer
+  probes (fixed-position unresponsive blue dots in flat mode after
+  toggling from progressive).
+- Hub nodes are still queryable for the legend/info panel data
+  (community name, member count, etc.) even when invisible.
+
+Mode selection is exposed via SettingsBar's mode dropdown (icon: ↻).
+A `body[data-hierarchy]` CSS hook is also set so external CSS can
+style the UI per mode if needed.
+
 ## Build & Distribution
 
 - **No static assets in the wheel.** `pip install graphifyy` does not
-  grow. `graphify-viz` source ships via git submodule, not via
+  grow. `graphify-viz` source ships as a vendored directory (synced
+  via `tools/sync_viz.ps1`), not via
   `package-data`.
 - **First export triggers a build.** Subsequent exports on the same
   `graphify-viz` commit skip the build (mtime check on `src/` vs
@@ -319,29 +352,40 @@ work around this. The `graphify` skill prompt will tell the agent:
 > `cd graphify-out && python -m http.server 8000` then visit
 > `http://localhost:8000/graph.html`.
 
-## Submodule Setup (manual, one-time)
+## Vendoring Setup (manual, one-time)
 
-In the `graphify` Python repo (**user fills in the viz repo URL at
-implementation time — not a spec TODO**):
+The viz frontend is **not a git submodule** — it is a vendored
+plain directory inside the parent repo. Setup is one-time and
+manual; from then on, changes flow through `tools/sync_viz.ps1`.
+
+**One-time setup (already done in the working repo — kept here for
+reference when porting to a new clone):**
+
+1. In `D:\vscode\graphify-viz`: `git init`, then commit all viz
+   source files. This is the "viz source repo."
+2. In `D:\vscode\graphify-more`: `git clone` from `D:\vscode\graphify`
+   (or wherever the upstream lives). This is the "parent repo."
+3. From `D:\vscode\graphify-more`:
+   ```bash
+   mkdir -p graphify
+   cp -r ../graphify-viz graphify/_viz
+   rm -rf graphify/_viz/.git graphify/_viz/node_modules graphify/_viz/dist
+   git add graphify/_viz tools/sync_viz.ps1
+   git commit -m "chore: vendor graphify-viz frontend into graphify/_viz/"
+   ```
+
+**Ongoing sync** (any time the viz source repo has new commits):
 
 ```bash
-# Replace <viz-repo-url> with the actual remote (e.g. a GitHub URL)
-git submodule add <viz-repo-url> graphify/_viz
-git add .gitmodules graphify/_viz
-git commit -m "Add graphify-viz as git submodule for HTML rendering"
+cd D:/vscode/graphify-more
+powershell -File tools/sync_viz.ps1     # mirrors D:\vscode\graphify-viz -> graphify\_viz\
+git add graphify/_viz
+git commit -m "chore: sync graphify-viz (<describe change>)"
 ```
 
-For new clones:
-
-```bash
-git clone <graphify-url>
-cd graphify
-git submodule update --init --recursive
-```
-
-`.github/workflows/*.yml` jobs that run tests need a
-`git submodule update --init --recursive` step. The submodule is
-checked out but not built in CI.
+**CI does not need the viz source repo** — the vendored copy is
+already committed in the parent repo. CI just runs `pytest` (which
+mocks `ensure_viz_built`, so npm is not required).
 
 ## Backwards Compatibility Checklist
 
@@ -386,8 +430,8 @@ checked out but not built in CI.
 | Risk | Mitigation |
 |---|---|
 | `npm run build` is slow on first run | One-time, mtime-cached. Document in README. |
-| Viz upgrade changes field names | Pin submodule to a commit; review on bump. |
+| Viz upgrade changes field names | Sync via `tools/sync_viz.ps1` after review; PR diff is the contract. |
 | `file://` fetch fails | Skill prompt + README instruct to use `http.server`. |
 | Node.js missing | `RuntimeError` with actionable message. |
-| Submodule not initialized | `RuntimeError` with `git submodule update` command. |
+| Vendored frontend missing | `RuntimeError` with `tools/sync_viz.ps1` instruction. |
 | Viz and Python schema drift | Schema pinned in this spec; viz changes go through PR. |

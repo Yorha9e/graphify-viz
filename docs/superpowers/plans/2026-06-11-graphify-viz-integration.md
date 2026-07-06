@@ -2,13 +2,20 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Replace the bespoke vis-network HTML embedded in `graphify/export.py::to_html` with the `graphify-viz` Vite frontend (git submodule), preserving every existing CLI surface and adding community-name support.
+**Goal:** Replace the bespoke vis-network HTML embedded in `graphify/export.py::to_html` with the `graphify-viz` Vite frontend (vendored as a plain directory, not a git submodule), preserving every existing CLI surface and adding community-name support.
 
-**Architecture:** `to_html` becomes a thin orchestrator: write `graph.json` via existing `to_json`, then call `graphify.viz.ensure_viz_built(out_dir)` which on-demand `npm run build`s the submodule and flattens `dist/` into the output directory. Viz project gets ~3 lines of changes to honor `communityName` and `memberCount` fields already present in `to_json` output (or which we will inject).
+**Architecture:** `to_html` becomes a thin orchestrator: write `graph.json` via existing `to_json`, then call `graphify.viz.ensure_viz_built(out_dir)` which on-demand `npm run build`s the vendored `graphify/_viz/` directory and flattens its `dist/` into the output directory. The viz project (developed in `D:\vscode\graphify-viz`) gets ~3 lines of changes to honor `communityName` and `memberCount` fields; after each viz change we `cp` the result into `D:\vscode\graphify-more/graphify/_viz/`.
 
-**Tech Stack:** Python 3.10+, NetworkX, npm/Vite (submodule), three.js, vis-network (in submodule dist), pytest, monkeypatch for build isolation.
+**Tech Stack:** Python 3.10+, NetworkX, npm/Vite, three.js, vis-network, pytest, monkeypatch for build isolation.
 
 **Spec:** `docs/superpowers/specs/2026-06-11-graphify-viz-integration-design.md`
+
+**Working Directories (HARD):**
+- **Parent repo (where everything ends up):** `D:\vscode\graphify-more` — a local `git clone` of the upstream `D:\vscode\graphify`. All Python changes, tests, and `graphify/_viz/` vendoring live here.
+- **Viz source repo (where viz changes are authored):** `D:\vscode\graphify-viz` — separate git repo, independent. After each viz change is committed here, it is `cp`-synced into `D:\vscode\graphify-more/graphify/_viz/`.
+- After every viz-side commit, the implementer MUST `cp -r` the changed files from `D:\vscode\graphify-viz/src/...` into `D:\vscode\graphify-more/graphify/_viz/src/...` (or use a sync script in Task 1).
+
+**Remotes:** Neither repo has a configured remote. All commits stay local. Push to any remote happens only after the user reviews the work.
 
 ---
 
@@ -16,70 +23,90 @@
 
 | Path | Repo | Status | Responsibility |
 |---|---|---|---|
-| `graphify/viz.py` | graphify | Create | Submodule resolution, freshness check, `npm run build`, dist flatten |
-| `graphify/export.py` | graphify | Modify | `to_html` rewrite; `_inject_community_labels` private helper; `_build_aggregated_and_recursive` extracted |
-| `graphify/_viz/` | graphify | Create | git submodule → graphify-viz repo (commit-pinned) |
-| `.gitmodules` | graphify | Create | submodule registration |
+| `graphify/viz.py` | graphify-more | Create | Vendored-dir resolution, freshness check, `npm run build`, dist flatten |
+| `graphify/export.py` | graphify-more | Modify | `to_html` rewrite; `_inject_community_labels` private helper; `_build_aggregated_and_recursive` extracted |
+| `graphify/_viz/` | graphify-more | Create | Vendored copy of `D:\vscode\graphify-viz` (plain directory, no git linkage) |
+| `tools/sync_viz.sh` (or `.ps1`) | graphify-more | Create | One-shot script to `cp` from `D:\vscode\graphify-viz` into `graphify/_viz/` |
 | `graphify-viz/src/lib/dataAdapter.js` | graphify-viz | Modify | Read `communityName`, `memberCount` from raw nodes (2-3 spots) |
 | `graphify-viz/src/lib/sphere3dRenderer.js` | graphify-viz | Modify | 3D legend / info reads `communityName` |
-| `tests/test_viz.py` | graphify | Create | `viz.py` paths: submodule missing, npm missing, freshness, copy |
-| `tests/test_export_html.py` | graphify | Create | `to_html` new flow: writes graph.json + graph.html, parent dir, aggregated, hyperedges, community_labels |
-| `tests/fixtures/graph_with_hyperedges.json` | graphify | Create | Aggregated view hyperedge remap regression test |
+| `tests/test_viz.py` | graphify-more | Create | `viz.py` paths: vendored dir missing, npm missing, freshness, copy |
+| `tests/test_export_html.py` | graphify-more | Create | `to_html` new flow: writes graph.json + graph.html, parent dir, aggregated, hyperedges, community_labels |
+| `tests/fixtures/graph_with_hyperedges.json` | graphify-more | Create | Aggregated view hyperedge remap regression test |
 
 **Boundaries:**
 - `viz.py` knows nothing about graph format — only about files and npm.
 - `to_html` knows nothing about npm — only calls `ensure_viz_built(out_dir)`.
 - Test files mock `ensure_viz_built` to avoid npm dependency in CI.
+- The vendored `graphify/_viz/` is plain files in the parent repo. No `.gitmodules`, no submodule pointer.
 
 ---
 
-## Task 1: Add `graphify-viz` as git submodule
+## Task 1: Vendor `graphify-viz` into `graphify/_viz/`
 
 **Files:**
-- Create: `graphify/_viz/` (submodule directory)
-- Create: `.gitmodules` (submodule registration)
+- Create: `graphify/_viz/` (full copy of `D:\vscode\graphify-viz`)
+- Create: `tools/sync_viz.ps1` (PowerShell sync script — Windows env)
 
-- [ ] **Step 1: Verify viz repo is accessible**
+**Repo note:** All commands run from `D:\vscode\graphify-more` (the parent repo working tree).
 
-Run from the `graphify` Python repo root:
+- [ ] **Step 1: Verify the viz repo exists and has a commit**
 
 ```bash
-git remote -v
+cd D:/vscode/graphify-viz
+git log --oneline -1
 ```
 
-Confirm the remote is reachable. If `graphify-viz` is not yet a public
-repo, the user must push it first. Stop here if you can't reach it.
+Expected: at least one commit (the `chore: initial commit` you or setup created). If the repo has no commits, stop and ask the user to commit first.
 
-- [ ] **Step 2: Add the submodule**
+- [ ] **Step 2: Copy viz source into the parent repo (excluding `.git` and `node_modules`)**
 
 ```bash
-cd <graphify-repo-root>
-git submodule add <viz-repo-url> graphify/_viz
-git submodule update --init --recursive
+cd D:/vscode/graphify-more
+mkdir -p graphify
+cp -r ../graphify-viz graphify/_viz
+rm -rf graphify/_viz/.git
+rm -rf graphify/_viz/node_modules
+rm -rf graphify/_viz/dist
 ```
 
-- [ ] **Step 3: Pin to a specific commit**
+Expected: `graphify/_viz/` contains `package.json`, `src/`, `public/`, `docs/`, `vite.config.js`, etc. but no `.git`, `node_modules`, or `dist`.
 
-```bash
-cd graphify/_viz
-git log -1 --format='%H' > ../_viz_commit
-cd ..
-git add .gitmodules graphify/_viz graphify/_viz_commit
-git commit -m "chore: add graphify-viz submodule (pinned to $(cat _viz_commit))"
+- [ ] **Step 3: Create the sync script `tools/sync_viz.ps1`**
+
+`tools/sync_viz.ps1`:
+
+```powershell
+# Sync D:\vscode\graphify-viz into graphify\_viz\
+# Usage: from D:\vscode\graphify-more, run: powershell -File tools/sync_viz.ps1
+$ErrorActionPreference = 'Stop'
+$SRC = 'D:\vscode\graphify-viz'
+$DST = Join-Path $PSScriptRoot '..\graphify\_viz'
+
+if (-not (Test-Path $SRC)) { throw "viz source not found: $SRC" }
+
+# Wipe and re-copy (cheap, file count is small)
+Remove-Item -Recurse -Force $DST
+New-Item -ItemType Directory -Force -Path $DST | Out-Null
+
+# robocopy returns 0..7 as success codes; 8+ is failure
+$rc = robocopy $SRC $DST /MIR /XD .git node_modules dist /NFL /NDL /NJH /NJS /NC /NS
+if ($rc -ge 8) { throw "robocopy failed: $rc" }
+
+Write-Host "Synced $SRC -> $DST"
 ```
 
-- [ ] **Step 4: Verify the submodule is intact**
+- [ ] **Step 4: Verify the vendored copy is in place**
 
 ```bash
-ls graphify/_viz/package.json graphify/_viz/src/main.js graphify/_viz/src/lib/dataAdapter.js
+ls D:/vscode/graphify-more/graphify/_viz/package.json D:/vscode/graphify-more/graphify/_viz/src/main.js D:/vscode/graphify-more/graphify/_viz/src/lib/dataAdapter.js
 ```
 
 Expected: all three paths exist.
 
-- [ ] **Step 5: Verify a clean build works in isolation**
+- [ ] **Step 5: Verify a clean build works in the vendored copy**
 
 ```bash
-cd graphify/_viz
+cd D:/vscode/graphify-more/graphify/_viz
 npm ci
 npm run build
 ls dist/index.html dist/assets/
@@ -88,24 +115,66 @@ ls dist/index.html dist/assets/
 Expected: `dist/index.html` and a populated `dist/assets/` directory.
 
 ```bash
-cd ../..
-git submodule update --init --recursive  # leave submodule clean
+# Leave vendored copy clean for next task (build artifacts will be regenerated)
+rm -rf D:/vscode/graphify-more/graphify/_viz/dist D:/vscode/graphify-more/graphify/_viz/node_modules
 ```
+
+- [ ] **Step 6: Commit the vendoring + sync script**
+
+```bash
+cd D:/vscode/graphify-more
+git add graphify/_viz tools/sync_viz.ps1
+git commit -m "chore: vendor graphify-viz frontend into graphify/_viz/"
+```
+
+**Known follow-up (apply at Task 10, not Task 1):** the initial
+vendoring includes 38 PNG screenshots (27 MB) and 17 `test-*.mjs`
+driver files that are development artifacts, not runtime viz. Code
+review flagged this. The fix is to expand the sync script's
+`robocopy /XF` and `/XD` excludes (PNGs, `test-*.mjs`,
+`public/graph.json`, `.claude`, `docs`, `MASTER_PLAN.md`) and drop
+the redundant `Remove-Item` / `New-Item` pair. Task 10's Step 7
+("Sync the change into the parent repo") is the natural place to
+amend `tools/sync_viz.ps1` and re-vendor.
+
+**Two additional findings from the Task 10 + Task 12 execution that
+should be reflected in this plan (out of order, but worth recording
+so the plan tells the full story):**
+
+1. **`robocopy /XF` does NOT match path components** — it only matches
+   the filename portion. So `/XF 'public\graph.json'` silently fails to
+   exclude `public/graph.json`. The fix used in the implementation
+   (Task 10's sync script update) is to add an explicit
+   `Remove-Item -Force "$DST\public\graph.json"` step after the
+   `robocopy /MIR` call. Future maintainers reading the sync script
+   should know this is intentional, not a bug.
+
+2. **Windows + Python `subprocess.run(['npm', ...])` does not resolve
+   PATHEXT.** On Windows, `npm` is a `.cmd` shim, but Python 3.14
+   (and earlier) do not append `.cmd` when looking up the executable
+   in a list-form command. The fix is to use
+   `shutil.which("npm")` to resolve the actual path (e.g.
+   `C:\Program Files\nodejs\npm.cmd`) and pass that to
+   `subprocess.run`. This was caught by the Task 12 smoke test
+   (which surfaced `WinError 2` from `subprocess.run(['npm', ...])`)
+   and fixed in commit `541a7db`. The unit tests in
+   `test_build_*` had to be updated to assert on the resolved path
+   rather than the literal string `"npm"`.
 
 ---
 
-## Task 2: Scaffold `graphify/viz.py` with path constants and submodule-missing error
+## Task 2: Scaffold `graphify/viz.py` with path constants and vendored-dir-missing error
 
 **Files:**
 - Create: `graphify/viz.py`
 - Create: `tests/test_viz.py`
 
-- [ ] **Step 1: Write the failing test for submodule-missing error**
+- [ ] **Step 1: Write the failing test for vendored-dir-missing error**
 
 `tests/test_viz.py`:
 
 ```python
-"""Tests for graphify.viz submodule bridge.
+"""Tests for graphify.viz vendored-frontend bridge.
 
 These tests use a fake _VIZ_REPO directory created in tmp_path.
 To do that, we monkeypatch graphify.viz._VIZ_REPO before importing
@@ -129,18 +198,18 @@ def fake_viz_module(monkeypatch, tmp_path):
     return viz_mod, tmp_path
 
 
-def test_ensure_viz_built_raises_when_submodule_missing(fake_viz_module, tmp_path):
+def test_ensure_viz_built_raises_when_vendored_dir_missing(fake_viz_module, tmp_path):
     """If _VIZ_REPO doesn't have a package.json, raise a clear error."""
     viz_mod, fake_repo = fake_viz_module
     # tmp_path exists but has no package.json / src
     out_dir = tmp_path / "out"
-    with pytest.raises(RuntimeError, match="submodule is missing"):
+    with pytest.raises(RuntimeError, match="vendored frontend is missing"):
         viz_mod.ensure_viz_built(out_dir)
 ```
 
 - [ ] **Step 2: Run the test to confirm it fails**
 
-Run: `pytest tests/test_viz.py::test_ensure_viz_built_raises_when_submodule_missing -v`
+Run: `pytest tests/test_viz.py::test_ensure_viz_built_raises_when_vendored_dir_missing -v`
 
 Expected: FAIL with `ModuleNotFoundError: No module named 'graphify.viz'`
 (or `ImportError` if the module exists but is empty).
@@ -153,8 +222,8 @@ Expected: FAIL with `ModuleNotFoundError: No module named 'graphify.viz'`
 """Bridge between the Python graphify package and the graphify-viz frontend.
 
 This module is responsible for:
-  - Locating the graphify-viz submodule on disk.
-  - Building the submodule (npm ci + npm run build) on demand.
+  - Locating the vendored graphify-viz frontend on disk.
+  - Building the frontend (npm ci + npm run build) on demand.
   - Copying the resulting dist/ into an output directory next to graph.json.
 
 It knows nothing about graph data formats — only about files and npm.
@@ -164,7 +233,8 @@ import shutil
 import subprocess
 from pathlib import Path
 
-# git submodule path; created by `git submodule add ... graphify/_viz`
+# Vendored frontend path; created by `tools/sync_viz.ps1` or Task 1
+# (a plain directory inside the parent repo, NOT a git submodule).
 _VIZ_REPO: Path = Path(__file__).parent / "_viz"
 _DIST: Path = _VIZ_REPO / "dist"
 _BUILT_STAMP: Path = _DIST / ".built-stamp"
@@ -175,15 +245,15 @@ def ensure_viz_built(out_dir: Path) -> None:
     """Make sure the viz dist/ is fresh, then flatten it into out_dir."""
     if not (_VIZ_REPO / "package.json").exists():
         raise RuntimeError(
-            "graphify-viz submodule is missing. "
-            "Run: git submodule update --init --recursive"
+            "graphify-viz vendored frontend is missing at "
+            f"{_VIZ_REPO}. Run tools/sync_viz.ps1 to populate it."
         )
     raise NotImplementedError("freshness + build + copy coming in later tasks")
 ```
 
 - [ ] **Step 4: Run the test to confirm it passes**
 
-Run: `pytest tests/test_viz.py::test_ensure_viz_built_raises_when_submodule_missing -v`
+Run: `pytest tests/test_viz.py::test_ensure_viz_built_raises_when_vendored_dir_missing -v`
 
 Expected: PASS.
 
@@ -191,7 +261,7 @@ Expected: PASS.
 
 ```bash
 git add graphify/viz.py tests/test_viz.py
-git commit -m "feat(viz): scaffold graphify.viz bridge with submodule-missing check"
+git commit -m "feat(viz): scaffold graphify.viz bridge with vendored-dir-missing check"
 ```
 
 ---
@@ -546,8 +616,8 @@ def ensure_viz_built(out_dir: Path) -> None:
     """Make sure the viz dist/ is fresh, then flatten it into out_dir."""
     if not (_VIZ_REPO / "package.json").exists():
         raise RuntimeError(
-            "graphify-viz submodule is missing. "
-            "Run: git submodule update --init --recursive"
+            "graphify-viz vendored frontend is missing at "
+            f"{_VIZ_REPO}. Run tools/sync_viz.ps1 to populate it."
         )
     if not _is_built_fresh():
         if shutil.which("npm") is None:
@@ -563,7 +633,7 @@ def ensure_viz_built(out_dir: Path) -> None:
 
 Run: `pytest tests/test_viz.py -v`
 
-Expected: all tests pass (submodule-missing, is_built_fresh×4, copy_dist×2, build×3, npm-missing, fresh-cache).
+Expected: all tests pass (vendored-dir-missing, is_built_fresh×4, copy_dist×2, build×3, npm-missing, fresh-cache).
 
 - [ ] **Step 5: Run the full viz test suite**
 
@@ -1235,14 +1305,21 @@ git commit -m "refactor(export): to_html delegates to graphify.viz.ensure_viz_bu
 **Files:**
 - Modify: `graphify-viz/src/lib/dataAdapter.js`
 
-**Repo note:** This task edits the `graphify-viz` repo, which is the
-git submodule at `graphify/_viz/`. Either `cd graphify/_viz` and
-commit there, or commit in the parent and `git add`/`git commit` the
-updated submodule pointer.
+**Repo note:** This task edits the `graphify-viz` standalone repo at
+`D:\vscode\graphify-viz` (NOT inside the parent repo). The flow is:
+
+1. Make the edit in `D:\vscode\graphify-viz/src/lib/dataAdapter.js`.
+2. Commit there (`D:\vscode\graphify-viz`).
+3. Sync the change into the parent repo's vendored copy by running
+   `powershell -File tools/sync_viz.ps1` from `D:\vscode\graphify-more`.
+4. Commit the sync in the parent repo.
+
+The vendored copy is plain files — no git linkage between the two
+repos, no submodule pointer.
 
 - [ ] **Step 1: Locate the spots where `Community ${cid}` is hardcoded**
 
-In `graphify/_viz/src/lib/dataAdapter.js`, search for the literal
+In `D:\vscode\graphify-viz\src\lib\dataAdapter.js`, search for the literal
 `Community ${` and for `n.community ?? 0`. There are roughly:
 
 - The `communityName` field on god nodes (currently `Community ${cid}`).
@@ -1252,7 +1329,7 @@ In `graphify/_viz/src/lib/dataAdapter.js`, search for the literal
 - [ ] **Step 2: Build the viz and run it to confirm baseline**
 
 ```bash
-cd graphify/_viz
+cd D:/vscode/graphify-viz
 npm run build
 ```
 
@@ -1335,26 +1412,27 @@ now, this is a strict improvement over ignoring `memberCount`.)
 - [ ] **Step 5: Build the viz again**
 
 ```bash
-cd graphify/_viz
+cd D:/vscode/graphify-viz
 npm run build
 ```
 
 Expected: builds cleanly.
 
-- [ ] **Step 6: Commit the viz change (in the submodule)**
+- [ ] **Step 6: Commit the viz change in the viz repo**
 
 ```bash
-cd graphify/_viz
+cd D:/vscode/graphify-viz
 git add src/lib/dataAdapter.js
 git commit -m "feat(dataAdapter): honor communityName and memberCount from raw nodes"
 ```
 
-- [ ] **Step 7: Update the submodule pointer in the graphify repo**
+- [ ] **Step 7: Sync the change into the parent repo and commit**
 
 ```bash
-cd <graphify-repo-root>
-git add graphify/_viz
-git commit -m "chore: bump graphify-viz submodule (communityName + memberCount support)"
+cd D:/vscode/graphify-more
+powershell -File tools/sync_viz.ps1
+git add graphify/_viz/src/lib/dataAdapter.js
+git commit -m "chore: sync graphify-viz (communityName + memberCount support)"
 ```
 
 ---
@@ -1367,7 +1445,7 @@ git commit -m "chore: bump graphify-viz submodule (communityName + memberCount s
 - [ ] **Step 1: Search for hardcoded community names in the 3D renderer**
 
 ```bash
-grep -n "Community " graphify/_viz/src/lib/sphere3dRenderer.js
+grep -n "Community " D:/vscode/graphify-viz/src/lib/sphere3dRenderer.js
 ```
 
 The 3D legend and info panel likely build a `Community N` label from
@@ -1388,21 +1466,22 @@ const label = node.communityName ?? `Community ${cid}`;
 
 (Exact variable names will differ; the principle is the same.)
 
-- [ ] **Step 3: Build and commit**
+- [ ] **Step 3: Build and commit in the viz repo**
 
 ```bash
-cd graphify/_viz
+cd D:/vscode/graphify-viz
 npm run build
 git add src/lib/sphere3dRenderer.js
 git commit -m "feat(sphere3d): honor communityName in 3D legend and info panel"
 ```
 
-- [ ] **Step 4: Bump the submodule pointer**
+- [ ] **Step 4: Sync into the parent repo and commit**
 
 ```bash
-cd <graphify-repo-root>
-git add graphify/_viz
-git commit -m "chore: bump graphify-viz submodule (3D communityName)"
+cd D:/vscode/graphify-more
+powershell -File tools/sync_viz.ps1
+git add graphify/_viz/src/lib/sphere3dRenderer.js
+git commit -m "chore: sync graphify-viz (3D communityName)"
 ```
 
 ---
@@ -1488,5 +1567,16 @@ user explicitly deferred those.
 - [ ] Aggregated view hyperedges are correctly remapped (regression test).
 - [ ] `community_labels={0: "core"}` makes the label "core" appear in the sidebar.
 - [ ] CI passes: `pytest tests/ -q` runs without npm.
-- [ ] `graphify-viz` submodule is at a pinned commit, can be bumped via PR.
+- [ ] `graphify-viz` is vendored into `graphify/_viz/`; sync via `tools/sync_viz.ps1` works in both directions.
 - [ ] No `README.md` / `ARCHITECTURE.md` changes (deferred per user).
+
+### Display mode acceptance (post-script addition)
+
+- [ ] SettingsBar's mode dropdown shows `auto / full / hub / flat` (4 options).
+- [ ] Toggling to `flat` renders 3,990 member nodes with all edges drawn
+      member-to-member (no hub nodes visible, no fixed-position
+      unresponsive dots).
+- [ ] Toggling back to `progressive` re-shows the 266 community hubs.
+- [ ] Toggling between modes does not leave ghost items in the
+      DataSet (verified by Puppeteer probes that showed
+      `dsLen === 4256` consistently across mode toggles).

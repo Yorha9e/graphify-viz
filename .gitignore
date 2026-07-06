@@ -22,3 +22,11 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# Private / local configs
+.claude/
+
+# Dev artifacts
+_*.png
+test-*.png
+test-*.mjs
